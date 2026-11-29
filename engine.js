@@ -592,7 +592,7 @@
     return { value: mult * BASE[type], mat, mult, base: BASE[type] };
   }
 
-  // ---------- Computer-Spieler (Demo) ----------
+  // ---------- Computer-Spieler Stufe 1 (Faustregeln) ----------
   function bestGame(cards, withSkatUnknown) {
     // liefert {type, value, ok} für das stärkste Spiel
     const jacks = cards.filter(c => rank(c) === 'J').length;
@@ -717,8 +717,78 @@
     return null;
   }
 
+  // ---------- Starke Computergegner (Stufe 2–5): Entscheidungen kommen aus ai.js ----------
+  // Ohne Schummeln: nur das, was der Spieler auf seinem Platz wissen kann.
+  function aiKnow(m, seat) {
+    const g = m.g, game = g.game || {};
+    const d = g.declarer;
+    return {
+      seat, hand: g.hands[seat].slice(), type: game.type, declarer: d,
+      tricks: g.tricks.map(t => t.cards), trick: g.trick.slice(), leader: g.leader,
+      counts: g.hands.map(h => h.length),
+      skatKnown: d === seat && g.tookSkat ? g.skat.slice() : null,
+      openHand: game.ouvert && d !== seat && d != null ? g.hands[d].slice() : null,
+      bid: g.bid ? g.bid.value : 18
+    };
+  }
+  // Liefert {act} (sofort ausführbar) oder {ask:{kind,know}} (Rechenauftrag an ai.js).
+  // cache: pro Computer-Platz ein Objekt, das über die Spielzüge erhalten bleibt.
+  function aiStep(m, seat, level, cache) {
+    const g = m.g; if (!g) return null;
+    const base = botAction(m, seat);
+    if (!base) return null;
+    if (!level || level <= 1) return { act: base };
+    // Stufe 2: Reizen und Drücken nach Faustregeln, nur das Ausspielen wird gerechnet
+    if (level === 2 && g.phase !== 'play') return { act: base };
+    if (cache.gameNo !== m.gameNo) { for (const k in cache) delete cache[k]; cache.gameNo = m.gameNo; }
+    const hand = g.hands[seat];
+    if (g.phase === 'grandask') {
+      if (cache.grand == null) return { ask: { kind: 'grandask', know: { seat, hand: hand.slice(), leader: seat } } };
+      return { act: { a: cache.grand ? 'grandhand' : 'nogrand' } };
+    }
+    if (g.phase === 'bid') {
+      if (cache.bid == null) {
+        const hb = bestGame(hand, true);
+        return { ask: { kind: 'bid', know: { seat, hand: hand.slice(), leader: roles(m.dealer).V, heurType: hb && hb.type } } };
+      }
+      if (cache.maxBid == null) { // Faustregel als Untergrenze, außer die Rechnung rät klar ab
+        const hb = bestGame(hand, true), r = cache.bid;
+        let mb = r.maxBid || 0, ty = r.type;
+        if (hb) { const hv = hb.type === 'null' ? 23 : hb.value, rr = r.rates && r.rates[hb.type]; if (hv > mb && !(rr != null && rr < 0.2)) { mb = hv; ty = hb.type; } }
+        cache.maxBid = mb; cache.bidType = ty;
+      }
+      const b = g.bid, max = cache.maxBid;
+      if (b.stage === 3) return { act: max >= 18 ? { a: 'bid' } : { a: 'pass' } };
+      if (seat === b.sayer) { const n = nextBid(b.value); return { act: n <= max ? { a: 'bid', v: n } : { a: 'pass' } }; }
+      return { act: b.value <= max ? { a: 'hold' } : { a: 'pass' } };
+    }
+    if (g.phase === 'discard' && g.declarer === seat) {
+      if (cache.disc == null) return { ask: { kind: 'discard', know: Object.assign(aiKnow(m, seat), { leader: roles(m.dealer).V }) } };
+      cache.type = cache.disc.type;
+      const cards = (cache.disc.discard || []).filter(c => hand.includes(c));
+      return { act: cards.length === 2 ? { a: 'discard', cards } : base };
+    }
+    if (g.phase === 'declare' && g.declarer === seat) {
+      const type = cache.type || cache.bidType;
+      if (type) {
+        const cards = g.tookSkat ? hand.concat(g.skat) : hand;
+        if (previewValue(cards, type, { hand: !g.tookSkat }).value >= g.bid.value) return { act: { a: 'declare', type } };
+      }
+      return { act: base };
+    }
+    if (g.phase === 'play' && g.turn === seat) return { ask: { kind: 'play', know: aiKnow(m, seat) } };
+    return { act: base };
+  }
+  // Ergebnis von ai.js in den Cache übernehmen
+  function aiStore(cache, kind, res) {
+    if (kind === 'grandask') cache.grand = !!(res && res.yes);
+    else if (kind === 'bid') cache.bid = res || { maxBid: 0 };
+    else if (kind === 'discard') cache.disc = res || {};
+    else if (kind === 'play') cache.card = res && res.card;
+  }
+
   const api = {
-    botAction,
+    botAction, aiStep, aiStore, aiKnow,
     SUITS, RANKS, PTS, BASE, BIDS, SUITNAME, RANKNAME, DEFAULT_RULES, OFFICIAL,
     suit, rank, points, newDeck, shuffle, eff, strength, trickWinner, legalCards, sortHand, matadors,
     nextBid, newMatch, startGame, act, view, roles, gameName, previewValue

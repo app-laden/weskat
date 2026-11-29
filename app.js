@@ -19,7 +19,7 @@
 
   const me = { id: SS.get('id', null), name: SS.get('name', '') };
   if (!me.id) { me.id = Net.randCode(10); SS.set('id', me.id); }
-  const prefs = Object.assign({ four: false, order: ['c', 's', 'h', 'd'], resort: true, oneTap: false, vibrate: true, conn: 'internet', size: 0 }, LS.get('prefs', {}));
+  const prefs = Object.assign({ four: false, order: ['c', 's', 'h', 'd'], resort: true, oneTap: false, vibrate: true, conn: 'internet', size: 0, botLevel: 3 }, LS.get('prefs', {}));
   if (!prefs.v3) { prefs.four = false; prefs.v3 = 1; try { localStorage.setItem('skat-prefs', JSON.stringify(prefs)); } catch (e) { } }
   if (!Array.isArray(prefs.order) || prefs.order.length !== 4) prefs.order = prefs.order === 'alt' ? ['c', 'h', 's', 'd'] : ['c', 's', 'h', 'd'];
   Cards.setFour(prefs.four);
@@ -74,7 +74,7 @@
     A.role = 'host'; C = null;
     if (mode === 'demo') {
       H.code = 'DEMO';
-      H.players.push({ id: 'bot1', name: 'Lisa (PC)', bot: true, online: true }, { id: 'bot2', name: 'Max (PC)', bot: true, online: true });
+      H.players.push({ id: 'bot1', name: 'Lisa (PC)', bot: true, online: true, level: prefs.botLevel || 3 }, { id: 'bot2', name: 'Max (PC)', bot: true, online: true, level: prefs.botLevel || 3 });
       hostStartMatch();
       return;
     }
@@ -156,12 +156,12 @@
   function lobbyInfo() {
     return {
       code: H.code, mode: H.mode, started: !!H.match, rules: H.rules,
-      players: H.players.map(p => ({ id: p.id, name: p.name, online: !!(p.local || p.online || p.bot), host: !!p.local, bot: !!p.bot }))
+      players: H.players.map(p => ({ id: p.id, name: p.name, online: !!(p.local || p.online || p.bot), host: !!p.local, bot: !!p.bot, level: p.level || 1 }))
     };
   }
   function hostSave() {
     if (!H || H.mode === 'test' || H.mode === 'demo') return;
-    LS.set('host', { mode: H.mode, code: H.code, players: H.players.map(p => ({ id: p.id, name: p.name, bot: !!p.bot })), seats: H.seats, match: H.match, rules: H.rules, t: Date.now() });
+    LS.set('host', { mode: H.mode, code: H.code, players: H.players.map(p => ({ id: p.id, name: p.name, bot: !!p.bot, level: p.level })), seats: H.seats, match: H.match, rules: H.rules, t: Date.now() });
   }
   function hostBroadcast() {
     if (!H) return;
@@ -179,33 +179,80 @@
     render();
     scheduleBots();
   }
-  // Computer-Spieler im Demo-Modus
+  // ---------- Computer-Spieler ----------
+  // Stufe 1: einfache Regeln (sofort). Stufe 2–5: Rechnung in ai.js (Web Worker), je höher desto länger.
+  const AI = { w: null, id: 0, wait: {}, failed: false };
+  function aiRun(kind, know, level) {
+    return new Promise(resolve => {
+      const id = ++AI.id;
+      const done = res => { delete AI.wait[id]; resolve(res); };
+      if (!AI.w && !AI.failed) {
+        try {
+          AI.w = new Worker('ai.js');
+          AI.w.onmessage = e => { (window.__thinks = window.__thinks || []).push(e.data.ms); if (window.__thinks.length > 200) window.__thinks.shift(); const f = AI.wait[e.data.id]; if (f) f(e.data.res); };
+          AI.w.onerror = () => { AI.failed = true; AI.w = null; for (const k in AI.wait) AI.wait[k](null); };
+        } catch (e) { AI.failed = true; }
+      }
+      if (AI.w) { AI.wait[id] = done; AI.w.postMessage({ id, kind, know, level }); setTimeout(() => AI.wait[id] && done(null), 9000); return; }
+      // Ersatz ohne Worker: im Hauptfaden rechnen
+      const run = () => { try { done(window.SkatAI.handle({ kind, know, level })); } catch (e) { done(null); } };
+      if (window.SkatAI) setTimeout(run, 30);
+      else { const sc = document.createElement('script'); sc.src = 'ai.js'; sc.onload = run; sc.onerror = () => done(null); document.head.appendChild(sc); }
+    });
+  }
+  const LVNAME = ['', 'Anfänger', 'Gelegenheit', 'Fortgeschritten', 'Stark', 'Meister'];
   function scheduleBots() {
     if (!H || !H.match || !H.players.some(p => p.bot)) return;
-    clearTimeout(H.botT);
-    const m = H.match, g = m.g;
-    const bots = H.players.map((p, i) => p.bot ? seatOf(p.id) : -1).filter(s => s >= 0);
-    const seat = bots.find(s => Skat.botAction(m, s));
-    if (seat == null) return;
+    const m = H.match, g = m.g, seq = m.seq;
+    H.aiCache = H.aiCache || {};
+    let seat = null, st = null, bot = null;
+    for (const p of H.players) {
+      if (!p.bot) continue;
+      const s = seatOf(p.id); if (s < 0) continue;
+      const c = H.aiCache[p.id] || (H.aiCache[p.id] = {});
+      const x = Skat.aiStep(m, s, p.level || 1, c);
+      if (x) { seat = s; st = x; bot = p; break; }
+    }
+    if (!st) { clearTimeout(H.botT); return; }
+    const key = seq + ':' + seat;
+    if (H.botKey === key && (H.botBusy === key || H.botT)) return; // läuft schon
+    clearTimeout(H.botT); H.botT = null;
+    if (!H.botStart || H.botStart.key !== key) H.botStart = { key, t: Date.now() };
+    H.botKey = key;
     let delay = 900;
     if (g.phase === 'play') delay = g.trick.length === 0 && g.tricks.length ? 1900 : 750;
     if (g.phase === 'done') delay = 400;
     if (g.phase === 'discard' || g.phase === 'declare') delay = 1100;
     if (g.phase === 'announce') delay = 500;
     if (g.phase === 'grandask') delay = 900;
-    H.botT = setTimeout(() => {
-      if (!H || H.match !== m) return;
-      const a = Skat.botAction(m, seat);
-      if (!a) return;
-      const r = Skat.act(m, seat, a);
-      if (!r.error) hostBroadcast();
-    }, delay);
+    const stale = () => !H || H.match !== m || m.seq !== seq;
+    const go = a => {
+      const wait = Math.max(0, delay - (Date.now() - H.botStart.t));
+      H.botT = setTimeout(() => {
+        H.botT = null;
+        if (stale()) return;
+        let r = a ? Skat.act(m, seat, a) : { error: 'x' };
+        if (r.error) { const b = Skat.botAction(m, seat); if (b) r = Skat.act(m, seat, b); }
+        if (!r.error) hostBroadcast();
+      }, wait);
+    };
+    if (st.act) return go(st.act);
+    H.botBusy = key;
+    const cache = H.aiCache[bot.id];
+    aiRun(st.ask.kind, st.ask.know, bot.level).then(res => {
+      if (H && H.botBusy === key) H.botBusy = null;
+      if (stale()) { if (H) scheduleBots(); return; }
+      if (st.ask.kind === 'play') return go({ a: 'play', card: res && res.card });
+      Skat.aiStore(cache, st.ask.kind, res);
+      H.botKey = null; scheduleBots();
+    });
   }
   function hostStartMatch() {
     if (H.players.length !== 3) return;
     H.seats = H.players.map(p => p.id);
     const fd = H.firstDealer === 'random' ? null : +H.firstDealer;
     H.match = Skat.newMatch(H.players.map(p => p.name), H.rules, fd);
+    H.aiCache = {};
     Skat.startGame(H.match);
     A.screen = 'game';
     hostBroadcast();
@@ -400,7 +447,8 @@
         <div class="card-box"><h2>Verbindung</h2>${connSeg()}</div>
         <button class="btn pri" id="bHost">Tisch eröffnen</button>
         <button class="btn" id="bJoin">Am Tisch Platz nehmen</button>
-        <button class="btn" id="bDemo">Demo: allein gegen den Computer</button>
+        <button class="btn" id="bDemo">Gegen den Computer spielen</button>
+        <div class="lvrow"><span>Stärke</span><div class="seg" id="lvSeg">${[1, 2, 3, 4, 5].map(i => `<button data-l="${i}" class="${(prefs.botLevel || 3) === i ? 'on' : ''}">${i}</button>`).join('')}</div><small>${LVNAME[prefs.botLevel || 3]}</small></div>
         ${resOk ? `<button class="btn" id="bResume">Tisch ${esc(res.code)} fortsetzen${res.match ? ' (Spiel ' + res.match.gameNo + ')' : ''}</button>` : ''}
         ${clOk ? `<button class="btn" id="bRejoin">Wieder an Tisch ${esc(cl.code)} setzen</button>` : ''}
         <button class="btn" id="bShare">WeSkat weitergeben (QR-Code)</button>
@@ -424,7 +472,7 @@
       }
       return `<div class="page">${top}
         <div class="card-box"><h2>Sitzordnung (im Uhrzeigersinn)</h2><ul class="plist">
-        ${L.players.map((p, i) => `<li><span class="dot ${p.online ? '' : 'off'}"></span><span class="nm">${esc(p.name)}${p.host ? ' <small style="color:var(--dim)">(Tisch)</small>' : ''}</span>
+        ${L.players.map((p, i) => `<li><span class="dot ${p.online ? '' : 'off'}"></span><span class="nm">${esc(p.name)}${p.host ? ' <small style="color:var(--dim)">(Tisch)</small>' : ''}</span>${p.bot ? `<button class="lvbtn" data-lvl="${i}" title="Spielstärke ändern">Stufe ${p.level || 1}</button>` : ''}
           <button class="iconbtn" data-up="${i}" ${i === 0 ? 'disabled style="opacity:.3"' : ''}>▲</button>
           ${!p.host ? `<button class="iconbtn" data-kick="${i}">✕</button>` : ''}</li>`).join('')}
         ${[...Array(3 - n)].map(() => '<li><span class="dot off"></span><span class="nm" style="color:var(--dim)">wartet …</span></li>').join('')}
@@ -495,6 +543,7 @@
         if (prefs.conn === 'offline') clientStart('offline'); else { A.screen = 'join'; render(); }
       });
       on('bDemo', () => { if (!me.name) { me.name = 'Ich'; } hostCreate('demo'); });
+      $('#lvSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; prefs.botLevel = +b.dataset.l; savePrefs(); render(); };
       on('bResume', () => { if (!nameOk()) return; const r = LS.get('host'); hostCreate(r.mode, r); });
       on('bRejoin', () => { if (!nameOk()) return; const c = LS.get('client'); clientStart(c.mode, c.code); });
       on('bShare', showShare);
@@ -506,10 +555,14 @@
         if (H.players.length >= 3) return;
         const used = H.players.map(p => p.name);
         const name = ['Lisa (PC)', 'Max (PC)'].find(x => !used.includes(x)) || 'PC';
-        H.players.push({ id: 'bot-' + Net.randCode(6), name, bot: true, online: true });
+        H.players.push({ id: 'bot-' + Net.randCode(6), name, bot: true, online: true, level: prefs.botLevel || 3 });
         hostBroadcast();
       });
       on('bStart', hostStartMatch);
+      document.querySelectorAll('[data-lvl]').forEach(b => b.onclick = () => {
+        const p = H.players[+b.dataset.lvl]; if (!p || !p.bot) return;
+        p.level = (p.level || 1) % 5 + 1; prefs.botLevel = p.level; savePrefs(); hostBroadcast();
+      });
       on('bEnd', () => { if (confirm('Tisch schließen?')) hostEnd(); });
       on('bRules', showRules);
       $('#fd').onchange = e => { H.firstDealer = e.target.value; };
@@ -715,7 +768,7 @@
     let l1 = `<b>Spiel ${v.gameNo}</b> · ${esc(v.names[v.dealer])} gibt`;
     let l2 = '';
     const b = [];
-    if (H && H.mode === 'demo') b.push('<span class="badge" style="background:#2b6cb0;color:#fff">DEMO</span>');
+    if (H && H.mode === 'demo') { const lv = H.players.filter(p => p.bot).map(p => p.level || 1); b.push('<span class="badge" style="background:#2b6cb0;color:#fff">PC ' + (lv[0] === lv[1] ? lv[0] : lv.join('/')) + '</span>'); }
     if (v.bock) b.push('<span class="badge bock">BOCK</span>');
     if (v.game && v.game.type === 'ramsch') b.push('<span class="badge ramsch">RAMSCH</span>');
     if (v.kontra && v.kontra.k) b.push(`<span class="badge kontra">${v.kontra.re ? 'RE' : 'KONTRA'}</span>`);
@@ -1173,7 +1226,8 @@
     const items = [['share', 'App teilen (QR-Code)'], ['list', 'Spielliste'], ['last', 'Letzter Stich'], ['rules', 'Regeln'], ['look', 'Darstellung'], ['help', 'Hilfe']];
     if (A.role === 'host' && H && H.mode === 'offline') items.push(['pair', 'Mitspieler neu koppeln']);
     if (A.role === 'host' && H && H.mode !== 'offline' && H.mode !== 'demo') items.push(['rejoin', 'Tisch-Code zeigen (Wiederverbinden)']);
-    items.push(A.role === 'host' ? ['end', H && H.mode === 'demo' ? 'Demo beenden' : 'Tisch beenden'] : ['leave', 'Tisch verlassen']);
+    if (A.role === 'host' && H && H.players.some(p => p.bot)) items.push(['lvl', 'Computer-Stärke ändern']);
+    items.push(A.role === 'host' ? ['end', H && H.mode === 'demo' ? 'Spiel beenden' : 'Tisch beenden'] : ['leave', 'Tisch verlassen']);
     sheet('Menü', `<div class="menu">${items.map(([k, t]) => `<button data-k="${k}">${t}</button>`).join('')}</div>`, sb => {
       sb.onclick = e => {
         const b = e.target.closest('button'); if (!b) return;
@@ -1186,8 +1240,21 @@
         if (k === 'help') showHelp();
         if (k === 'pair') hostPair();
         if (k === 'rejoin') showRejoin();
+        if (k === 'lvl') showLevels();
         if (k === 'end' && (H && H.mode === 'demo' ? true : confirm('Tisch beenden? Das Spiel endet für alle.'))) hostEnd();
         if (k === 'leave' && confirm('Tisch verlassen?')) clientLeave();
+      };
+    });
+  }
+  function showLevels() {
+    const bots = H.players.filter(p => p.bot);
+    const html = () => bots.map((p, i) => `<label class="lbl">${esc(p.name)}</label><div class="seg" data-b="${i}">${[1, 2, 3, 4, 5].map(l => `<button data-l="${l}" class="${(p.level || 1) === l ? 'on' : ''}">${l}</button>`).join('')}</div>`).join('') +
+      `<p class="hint">1 Anfänger · 2 Gelegenheit · 3 Fortgeschritten · 4 Stark · 5 Meister. Je stärker, desto länger denkt der Computer (bis etwa 3 Sekunden). Gilt ab dem nächsten Zug.</p>`;
+    sheet('Computer-Stärke', `<div id="lvBox">${html()}</div>`, sb => {
+      sb.onclick = e => {
+        const b = e.target.closest('button[data-l]'); const seg = b && b.closest('[data-b]'); if (!seg) return;
+        bots[+seg.dataset.b].level = +b.dataset.l; prefs.botLevel = +b.dataset.l; savePrefs();
+        $('#lvBox').innerHTML = html(); hostBroadcast();
       };
     });
   }
@@ -1339,7 +1406,7 @@
     sheet('Hilfe', `
       <h3>So geht's</h3>
       <p>Alle drei öffnen die App. <b>Einer</b> tippt „Tisch eröffnen“ – sein Handy ist der Tisch: es mischt, teilt aus und prüft die Züge. Die anderen tippen „Am Tisch Platz nehmen“. Der Tisch legt die Sitzordnung fest (im Uhrzeigersinn, mit ▲ verschieben) und startet das Spiel.</p>
-      <p><b>Demo:</b> „Demo: allein gegen den Computer“ startet sofort ein Spiel ohne Verbindung gegen zwei Computer-Spieler (Lisa und Max). Zum Ausprobieren der Bedienung; die Computer spielen einfach, aber regelgerecht. Beenden über ☰ → „Demo beenden“.</p>
+      <p><b>Gegen den Computer:</b> „Gegen den Computer spielen“ startet sofort ein Spiel ohne Verbindung gegen Lisa und Max. Darunter wählst du die Stärke 1–5. Stufe 1 spielt nach einfachen Faustregeln. Ab Stufe 2 rechnet der Computer echte Skat-Stellungen durch: Er verteilt die unbekannten Karten viele Male passend zu allem, was bisher gespielt wurde, und spielt jede Verteilung perfekt zu Ende. Je höher die Stufe, desto mehr Verteilungen und desto länger die Bedenkzeit (Stufe 5 bis etwa 3 Sekunden). Der Computer schummelt nicht: Er sieht nur seine eigenen Karten und, wenn er den Skat aufgenommen hat, den Skat. Die Stärke lässt sich auch im Spiel über ☰ → „Computer-Stärke ändern“ umstellen, und in der Tisch-Ansicht per Tipp auf „Stufe“ beim Computer-Mitspieler.</p>
       <p><b>Zu zweit:</b> Am Tisch „+ Computer als Mitspieler“ tippen – der Computer übernimmt den dritten Platz, der zweite Mensch verbindet sich wie gewohnt.</p>
       <h3>Verbindung</h3>
       <ul><li><b>Mit Internet</b> (empfohlen): Jeder nutzt seine mobilen Daten. Der Tisch zeigt einen Code aus 4 Zeichen und einen QR-Code. Ein gemeinsames WLAN ist nicht nötig, der Datenverbrauch ist winzig.</li>
