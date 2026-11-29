@@ -201,6 +201,7 @@
     });
   }
   const LVNAME = ['', 'Anfänger', 'Gelegenheit', 'Fortgeschritten', 'Stark', 'Meister'];
+  const LVHINT = ['', 'einfache Faustregeln, spielt sofort', 'rechnet das Ausspielen, reizt nach Gefühl', 'rechnet Reizen und Spiel, denkt bis 1 s', 'rechnet auch das Drücken, denkt 1–2 s', 'rechnet am gründlichsten, denkt 2–3 s'];
   function scheduleBots() {
     if (!H || !H.match || !H.players.some(p => p.bot)) return;
     const m = H.match, g = m.g, seq = m.seq;
@@ -448,7 +449,6 @@
         <button class="btn pri" id="bHost">Tisch eröffnen</button>
         <button class="btn" id="bJoin">Am Tisch Platz nehmen</button>
         <button class="btn" id="bDemo">Gegen den Computer spielen</button>
-        <div class="lvrow"><span>Stärke</span><div class="seg" id="lvSeg">${[1, 2, 3, 4, 5].map(i => `<button data-l="${i}" class="${(prefs.botLevel || 3) === i ? 'on' : ''}">${i}</button>`).join('')}</div><small>${LVNAME[prefs.botLevel || 3]}</small></div>
         ${resOk ? `<button class="btn" id="bResume">Tisch ${esc(res.code)} fortsetzen${res.match ? ' (Spiel ' + res.match.gameNo + ')' : ''}</button>` : ''}
         ${clOk ? `<button class="btn" id="bRejoin">Wieder an Tisch ${esc(cl.code)} setzen</button>` : ''}
         <button class="btn" id="bShare">WeSkat weitergeben (QR-Code)</button>
@@ -542,8 +542,7 @@
         if (TEST) { clientStart('test', 'TEST'); return; }
         if (prefs.conn === 'offline') clientStart('offline'); else { A.screen = 'join'; render(); }
       });
-      on('bDemo', () => { if (!me.name) { me.name = 'Ich'; } hostCreate('demo'); });
-      $('#lvSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; prefs.botLevel = +b.dataset.l; savePrefs(); render(); };
+      on('bDemo', () => askLevel('Gegen den Computer spielen', 'Wie stark sollen Lisa und Max spielen?', () => { if (!me.name) { me.name = 'Ich'; } hostCreate('demo'); }));
       on('bResume', () => { if (!nameOk()) return; const r = LS.get('host'); hostCreate(r.mode, r); });
       on('bRejoin', () => { if (!nameOk()) return; const c = LS.get('client'); clientStart(c.mode, c.code); });
       on('bShare', showShare);
@@ -551,13 +550,13 @@
     }
     if (screen === 'hostLobby') {
       on('bPair', hostPair);
-      on('bBot', () => {
-        if (H.players.length >= 3) return;
+      on('bBot', () => askLevel('Computer als Mitspieler', 'Wie stark soll der Computer spielen?', () => {
+        if (!H || H.players.length >= 3) return;
         const used = H.players.map(p => p.name);
         const name = ['Lisa (PC)', 'Max (PC)'].find(x => !used.includes(x)) || 'PC';
         H.players.push({ id: 'bot-' + Net.randCode(6), name, bot: true, online: true, level: prefs.botLevel || 3 });
         hostBroadcast();
-      });
+      }));
       on('bStart', hostStartMatch);
       document.querySelectorAll('[data-lvl]').forEach(b => b.onclick = () => {
         const p = H.players[+b.dataset.lvl]; if (!p || !p.bot) return;
@@ -1246,6 +1245,13 @@
       };
     });
   }
+  // Spielstärke abfragen, dann weiter
+  function askLevel(title, q, then) {
+    const cur = prefs.botLevel || 3;
+    sheet(title, `<p style="margin:0 0 10px">${q}</p><div class="menu">${[1, 2, 3, 4, 5].map(l => `<button data-l="${l}"${l === cur ? ' class="on" style="outline:2px solid var(--gold,#e8b84a)"' : ''}><b>${l}</b> · ${LVNAME[l]}<small style="display:block;opacity:.7;font-weight:normal">${LVHINT[l]}</small></button>`).join('')}</div>`, sb => {
+      sb.onclick = e => { const b = e.target.closest('button[data-l]'); if (!b) return; prefs.botLevel = +b.dataset.l; savePrefs(); closeSheet(); then(); };
+    });
+  }
   function showLevels() {
     const bots = H.players.filter(p => p.bot);
     const html = () => bots.map((p, i) => `<label class="lbl">${esc(p.name)}</label><div class="seg" data-b="${i}">${[1, 2, 3, 4, 5].map(l => `<button data-l="${l}" class="${(p.level || 1) === l ? 'on' : ''}">${l}</button>`).join('')}</div>`).join('') +
@@ -1406,7 +1412,7 @@
     sheet('Hilfe', `
       <h3>So geht's</h3>
       <p>Alle drei öffnen die App. <b>Einer</b> tippt „Tisch eröffnen“ – sein Handy ist der Tisch: es mischt, teilt aus und prüft die Züge. Die anderen tippen „Am Tisch Platz nehmen“. Der Tisch legt die Sitzordnung fest (im Uhrzeigersinn, mit ▲ verschieben) und startet das Spiel.</p>
-      <p><b>Gegen den Computer:</b> „Gegen den Computer spielen“ startet sofort ein Spiel ohne Verbindung gegen Lisa und Max. Darunter wählst du die Stärke 1–5. Stufe 1 spielt nach einfachen Faustregeln. Ab Stufe 2 rechnet der Computer echte Skat-Stellungen durch: Er verteilt die unbekannten Karten viele Male passend zu allem, was bisher gespielt wurde, und spielt jede Verteilung perfekt zu Ende. Je höher die Stufe, desto mehr Verteilungen und desto länger die Bedenkzeit (Stufe 5 bis etwa 3 Sekunden). Der Computer schummelt nicht: Er sieht nur seine eigenen Karten und, wenn er den Skat aufgenommen hat, den Skat. Die Stärke lässt sich auch im Spiel über ☰ → „Computer-Stärke ändern“ umstellen, und in der Tisch-Ansicht per Tipp auf „Stufe“ beim Computer-Mitspieler.</p>
+      <p><b>Gegen den Computer:</b> „Gegen den Computer spielen“ startet sofort ein Spiel ohne Verbindung gegen Lisa und Max. Danach wählst du die Stärke 1–5; genauso beim Knopf „+ Computer als Mitspieler“ am Tisch. Stufe 1 spielt nach einfachen Faustregeln. Ab Stufe 2 rechnet der Computer echte Skat-Stellungen durch: Er verteilt die unbekannten Karten viele Male passend zu allem, was bisher gespielt wurde, und spielt jede Verteilung perfekt zu Ende. Je höher die Stufe, desto mehr Verteilungen und desto länger die Bedenkzeit (Stufe 5 bis etwa 3 Sekunden). Der Computer schummelt nicht: Er sieht nur seine eigenen Karten und, wenn er den Skat aufgenommen hat, den Skat. Die Stärke lässt sich auch im Spiel über ☰ → „Computer-Stärke ändern“ umstellen, und in der Tisch-Ansicht per Tipp auf „Stufe“ beim Computer-Mitspieler.</p>
       <p><b>Zu zweit:</b> Am Tisch „+ Computer als Mitspieler“ tippen – der Computer übernimmt den dritten Platz, der zweite Mensch verbindet sich wie gewohnt.</p>
       <h3>Verbindung</h3>
       <ul><li><b>Mit Internet</b> (empfohlen): Jeder nutzt seine mobilen Daten. Der Tisch zeigt einen Code aus 4 Zeichen und einen QR-Code. Ein gemeinsames WLAN ist nicht nötig, der Datenverbrauch ist winzig.</li>
