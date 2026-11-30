@@ -238,7 +238,7 @@
     2: { time: 350, min: 6, max: 14, bidK: 0, discK: 0 },
     3: { time: 900, min: 12, max: 40, bidK: 10, discK: 0 },
     4: { time: 1800, min: 20, max: 90, bidK: 16, discK: 5, fine: true },
-    5: { time: 2800, min: 30, max: 220, bidK: 24, discK: 7, bias: true, fine: true }
+    5: { time: 2800, min: 30, max: 220, bidK: 24, discK: 7, bias: true, fine: true, infer: true }
   };
   const RAMSCH_TH = [16, 31, 46, 61];
   function voidsFrom(know, T) {
@@ -251,6 +251,69 @@
     }
     return v;
   }
+  // ---------- Schlussfolgerungen aus Reizen und Spielverlauf (Stufe 5) ----------
+  // Grobe Schätzung, bis zu welchem Wert ein Spieler mit diesen 10 Karten reizen würde (wie ein typischer Mensch)
+  function bidStrength(mask) {
+    const jacks = popcnt(mask & 0x80808080);
+    let aces = 0, tens = 0;
+    for (let s = 0; s < 4; s++) { if (mask & (1 << (s * 8 + 6))) aces++; if ((mask & (1 << (s * 8 + 5))) && (mask & (1 << (s * 8 + 6)))) tens++; }
+    let best = 0;
+    for (let s = 0; s < 4; s++) {
+      const tr = jacks + popcnt(mask & (0xFF << (s * 8)) & ~(1 << (s * 8 + 7)));
+      const side = aces - ((mask & (1 << (s * 8 + 6))) ? 1 : 0);
+      const score = tr + jacks * 0.6 + side * 0.9 + tens * 0.4;
+      if (score >= 5.6) best = Math.max(best, (matadors(mask, SUITS[s]) + 1) * BASE[SUITS[s]]);
+    }
+    if (jacks >= 2 && jacks * 3.2 + aces * 2.2 + tens * 1 >= 11) best = Math.max(best, (matadors(mask, 'grand') + 1) * 24);
+    let low = 0; for (let x = mask; x; x &= x - 1) if ((bitIdx(x & -x) & 7) <= 2) low++;
+    if (low >= 6 && popcnt(mask & 0x60606060) <= 1) best = Math.max(best, 23);
+    return best;
+  }
+  // Gewicht (0..1): wie gut passt die gezogene Verteilung zu dem, was die anderen bisher verraten haben?
+  function makeInfer(know, T, type, mode) {
+    const played = [0, 0, 0];
+    for (const tr of know.tricks.concat([know.trick])) for (const t of tr) played[t.seat] |= 1 << idx(t.card);
+    // „Blanke Zehn“: wer bedient eine Zehn in einen Stich, den der Gegner gewinnt, hatte in der Farbe meist nichts anderes
+    const blank = [0, 0, 0];
+    if (mode === 'normal') for (const tr of know.tricks) {
+      if (tr.length < 3) continue;
+      const cs = tr.map(t => idx(t.card)); let w = 0;
+      for (let k = 1; k < 3; k++) { const a = cs[k], b = cs[w]; if ((T.eff[a] === T.eff[b] && T.pow[a] > T.pow[b]) || (T.eff[a] === 4 && T.eff[b] !== 4)) w = k; }
+      const ws = tr[w].seat;
+      for (let k = 0; k < 3; k++) {
+        const c = cs[k], p = tr[k].seat;
+        if (k === w || (c & 7) !== 5 || T.eff[c] === 4 || T.eff[c] !== T.eff[cs[0]]) continue;
+        const partner = p !== know.declarer && ws !== know.declarer;
+        if (!partner) blank[p] |= T.effMask[T.eff[c]];
+      }
+    }
+    const hi = know.bidHi, pa = know.bidPass, d = know.declarer;
+    const others = [0, 1, 2].filter(s => s !== know.seat);
+    return function weight(hands, skatM) {
+      let w = 1;
+      for (const s of others) {
+        const now = hands[s]; if (now == null) continue;
+        if (blank[s] && (now & blank[s])) w *= 0.3;
+        if (!hi) continue;
+        if (s === d && mode === 'normal' && !know.grandInRamsch) {
+          // Alleinspieler: das Spiel muss den Reizwert erreichen (Spitzen!)
+          const orig = now | played[s] | (know.tookSkat ? skatM : 0) | (know.declHand ? skatM : 0);
+          const v = (matadors(orig, type) + 1 + (know.declHand ? 1 : 0)) * BASE[type];
+          if (v < (know.bid || 18)) w *= 0.05;
+          if (popcnt(orig & T.effMask[4]) < (type === 'grand' ? 2 : 5)) w *= 0.3;
+          continue;
+        }
+        if (s === d) continue;
+        const orig = now | played[s];
+        if (popcnt(orig) !== 10) continue;
+        const st = bidStrength(orig);
+        if (hi[s] > 0) { if (st < hi[s]) w *= st >= hi[s] * 0.75 ? 0.45 : 0.12; }
+        else if (pa && pa[s] != null && st >= Math.max(18, pa[s])) w *= 0.35;
+      }
+      return w;
+    };
+  }
+
   function choosePlay(know, level) {
     const L = LEVEL[level] || LEVEL[3];
     const type = know.type === 'ramsch' ? 'grand' : know.type;
@@ -291,9 +354,22 @@
     }
     let declPlayedTrumps = 0;
     for (const tr of know.tricks.concat([know.trick])) for (const t of tr) if (t.seat === know.declarer && T.eff[idx(t.card)] === 4) declPlayedTrumps++;
-    const declTrumpMin = L.bias && mode === 'normal' && me !== know.declarer ? (type === 'grand' ? 2 : 5) : 0;
+    const declTrumpMin = L.bias && !L.infer && mode === 'normal' && me !== know.declarer ? (type === 'grand' ? 2 : 5) : 0;
+    const infer = L.infer && know.tricks ? makeInfer(know, T, type, mode) : null;
     while (n < L.max && (n < L.min || now() - t0 < L.time)) {
       let deal = sampleDeal(unknown, slots);
+      if (infer) { // Verteilungen verwerfen, die nicht zu Reizen und Spielverlauf passen
+        let bestD = deal, bestW = -1;
+        for (let r = 0; r < 25; r++) {
+          const hs = [null, null, null]; let sk = skatKnown;
+          slots.forEach((s, k) => { if (s.id === 'skat') sk = deal[k]; else hs[s.id] = deal[k]; });
+          const w = infer(hs, sk);
+          if (w > bestW) { bestW = w; bestD = deal; }
+          if (rnd() < w) break;
+          deal = sampleDeal(unknown, slots);
+        }
+        deal = bestD;
+      }
       if (declTrumpMin) { // Stufe 5: Alleinspieler hat meist viele Trümpfe
         const di = slots.findIndex(s => s.id === know.declarer);
         for (let r = 0; r < 4 && di >= 0; r++) {

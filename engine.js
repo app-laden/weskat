@@ -150,7 +150,7 @@
       phase: 'bid', hands, skat, origSkat: skat.slice(),
       bock: head === 'B' || head === 'BR',
       forcedRamsch: head === 'R' || head === 'BR',
-      bid: { value: 0, stage: 1, sayer: R.M, listener: R.V, turn: R.M, said: [null, null, null] },
+      bid: { value: 0, stage: 1, sayer: R.M, listener: R.V, turn: R.M, said: [null, null, null], hi: [0, 0, 0], passAt: [null, null, null] },
       declarer: null, game: null, tookSkat: false, cards12: null,
       trick: [], leader: R.V, turn: null, tricks: [], won: [[], [], []], trickCount: [0, 0, 0],
       lastTrick: null, kontra: { k: false, kBy: null, re: false, declLeft: null },
@@ -232,8 +232,8 @@
     if (g.phase !== 'bid') return err('Es wird nicht gereizt');
     if (b.turn !== seat) return err('Du bist nicht dran');
     if (b.stage === 3) { // Vorhand: spielen (18) oder passen
-      if (a.a === 'bid') { b.value = 18; b.said[seat] = '18'; return setDeclarer(m, seat); }
-      if (a.a === 'pass') { b.said[seat] = 'Passe'; return allPassed(m); }
+      if (a.a === 'bid') { b.value = 18; b.said[seat] = '18'; if (b.hi) b.hi[seat] = 18; return setDeclarer(m, seat); }
+      if (a.a === 'pass') { b.said[seat] = 'Passe'; if (b.passAt) b.passAt[seat] = 17; return allPassed(m); }
       return err('Ungültig');
     }
     const isSayer = seat === b.sayer;
@@ -241,12 +241,12 @@
       if (a.a === 'bid') {
         const v = a.v || nextBid(b.value);
         if (!BIDS.includes(v) || v <= b.value) return err('Ungültiger Reizwert');
-        b.value = v; b.said[seat] = String(v); b.turn = b.listener; return { ok: true };
+        b.value = v; b.said[seat] = String(v); if (b.hi) b.hi[seat] = v; b.turn = b.listener; return { ok: true };
       }
-      if (a.a === 'pass') { b.said[seat] = 'Passe'; return stageEnd(m, b.listener); }
+      if (a.a === 'pass') { b.said[seat] = 'Passe'; if (b.passAt) b.passAt[seat] = nextBid(b.value) || 999; return stageEnd(m, b.listener); }
     } else {
-      if (a.a === 'hold') { b.said[seat] = 'Ja'; b.turn = b.sayer; return { ok: true }; }
-      if (a.a === 'pass') { b.said[seat] = 'Passe'; return stageEnd(m, b.sayer); }
+      if (a.a === 'hold') { b.said[seat] = 'Ja'; if (b.hi) b.hi[seat] = b.value; b.turn = b.sayer; return { ok: true }; }
+      if (a.a === 'pass') { b.said[seat] = 'Passe'; if (b.passAt) b.passAt[seat] = b.value; return stageEnd(m, b.sayer); }
     }
     return err('Ungültig');
   }
@@ -728,7 +728,9 @@
       counts: g.hands.map(h => h.length),
       skatKnown: d === seat && g.tookSkat ? g.skat.slice() : null,
       openHand: game.ouvert && d !== seat && d != null ? g.hands[d].slice() : null,
-      bid: g.bid ? g.bid.value : 18
+      bid: g.bid ? g.bid.value : 18,
+      bidHi: g.bid && g.bid.hi ? g.bid.hi.slice() : null, bidPass: g.bid && g.bid.passAt ? g.bid.passAt.slice() : null,
+      declHand: !!game.hand, tookSkat: !!g.tookSkat, grandInRamsch: !!g.grandInRamsch
     };
   }
   // Liefert {act} (sofort ausführbar) oder {ask:{kind,know}} (Rechenauftrag an ai.js).

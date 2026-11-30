@@ -1,5 +1,5 @@
 /* Skat – Offline-Speicher */
-const VERSION = '0.10.1';
+const VERSION = '0.11.0';
 const CACHE = 'skat-' + VERSION;
 const FILES = ['./', 'index.html', 'app.js', 'engine.js', 'ai.js', 'cards.js', 'net.js',
   'peerjs.min.js', 'qrcode.js', 'jsqr.js',

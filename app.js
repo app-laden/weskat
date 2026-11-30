@@ -201,7 +201,7 @@
     });
   }
   const LVNAME = ['', 'Anfänger', 'Gelegenheit', 'Fortgeschritten', 'Stark', 'Meister'];
-  const LVHINT = ['', 'einfache Faustregeln, spielt sofort', 'rechnet das Ausspielen, reizt nach Gefühl', 'rechnet Reizen und Spiel, denkt bis 1 s', 'rechnet auch das Drücken, denkt 1–2 s', 'rechnet am gründlichsten, denkt 2–3 s'];
+  const LVHINT = ['', 'einfache Faustregeln, spielt sofort', 'rechnet das Ausspielen, reizt nach Gefühl', 'rechnet Reizen und Spiel, denkt bis 1 s', 'rechnet auch das Drücken, denkt 1–2 s', 'rechnet am gründlichsten und liest Reizen und Spielverlauf, denkt 2–3 s'];
   function scheduleBots() {
     if (!H || !H.match || !H.players.some(p => p.bot)) return;
     const m = H.match, g = m.g, seq = m.seq;
@@ -641,7 +641,7 @@
       <div class="plate left" id="pl-left"></div><div class="plate right" id="pl-right"></div><div class="plate me" id="pl-me"></div>
       <div class="backs" id="bk-left"></div><div class="backs" id="bk-right"></div>
       <div class="openc" id="oc-left"></div><div class="openc" id="oc-right"></div>
-      <div id="panel"></div><div id="kbtn"></div>
+      <div id="panel"></div><div id="kbtn"></div><div id="lbtn"></div>
       <div id="hand"></div></div>`;
     T.el = { table: $('#table'), info: $('#tInfo'), hand: $('#hand'), panel: $('#panel'), conn: $('#tConn') };
     ['left', 'right', 'me'].forEach(p => T.el['pl-' + p] = $('#pl-' + p));
@@ -735,7 +735,7 @@
     if (v.phase === 'announce' && v.acks && !v.acks[v.seat] && (!prev || prev.phase !== 'announce')) vibrate(25);
     T.prev = v;
     T.pending = null;
-    renderInfo(v); renderPlates(v); renderOpp(v); renderTrick(v); renderHand(v); renderPanel(v); renderKontra(v); renderConn();
+    renderInfo(v); renderPlates(v); renderOpp(v); renderTrick(v); renderHand(v); renderPanel(v); renderKontra(v); renderLastBtn(v); renderConn();
   }
   function renderConn() {
     const el = T.el.conn;
@@ -1182,6 +1182,23 @@
     }
     return none;
   }
+  // Knopf „Letzter Stich“ direkt auf dem Tisch
+  function renderLastBtn(v) {
+    const el = $('#lbtn'); if (!el) return;
+    const on = !!(v.lastTrick && (v.phase === 'play' || v.phase === 'done'));
+    const g = T.geom, tr = T.el.table.getBoundingClientRect();
+    if (g) {
+      const land = tr.width > tr.height;
+      const k = $('#kbtn'), kw = k && k.firstChild ? k.firstChild.offsetWidth + 18 : 10;
+      // Hochformat: über dem Kontra-Knopf; Querformat: neben dem Kontra-Knopf auf Höhe des eigenen Schilds
+      el.style.top = (land ? g.mePlate.y + 4 : g.mePlate.y - 38) + 'px';
+      el.style.right = (land ? kw : 10) + 'px';
+    }
+    if (el._on === on) return;
+    el._on = on;
+    el.innerHTML = on ? '<button class="lb" title="Letzten Stich zeigen">↺ Letzter Stich</button>' : '';
+    if (on) el.firstChild.onclick = showLast;
+  }
   function renderKontra(v) {
     const el = $('#kbtn'); if (!el) return;
     const k = v.phase === 'play' ? (v.canKontra ? 'kontra' : v.canRe ? 're' : '') : '';
@@ -1412,7 +1429,7 @@
     sheet('Hilfe', `
       <h3>So geht's</h3>
       <p>Alle drei öffnen die App. <b>Einer</b> tippt „Tisch eröffnen“ – sein Handy ist der Tisch: es mischt, teilt aus und prüft die Züge. Die anderen tippen „Am Tisch Platz nehmen“. Der Tisch legt die Sitzordnung fest (im Uhrzeigersinn, mit ▲ verschieben) und startet das Spiel.</p>
-      <p><b>Gegen den Computer:</b> „Gegen den Computer spielen“ startet sofort ein Spiel ohne Verbindung gegen Lisa und Max. Danach wählst du die Stärke 1–5; genauso beim Knopf „+ Computer als Mitspieler“ am Tisch. Stufe 1 spielt nach einfachen Faustregeln. Ab Stufe 2 rechnet der Computer echte Skat-Stellungen durch: Er verteilt die unbekannten Karten viele Male passend zu allem, was bisher gespielt wurde, und spielt jede Verteilung perfekt zu Ende. Je höher die Stufe, desto mehr Verteilungen und desto länger die Bedenkzeit (Stufe 5 bis etwa 3 Sekunden). Der Computer schummelt nicht: Er sieht nur seine eigenen Karten und, wenn er den Skat aufgenommen hat, den Skat. Die Stärke lässt sich auch im Spiel über ☰ → „Computer-Stärke ändern“ umstellen, und in der Tisch-Ansicht per Tipp auf „Stufe“ beim Computer-Mitspieler.</p>
+      <p><b>Gegen den Computer:</b> „Gegen den Computer spielen“ startet sofort ein Spiel ohne Verbindung gegen Lisa und Max. Danach wählst du die Stärke 1–5; genauso beim Knopf „+ Computer als Mitspieler“ am Tisch. Stufe 1 spielt nach einfachen Faustregeln. Ab Stufe 2 rechnet der Computer echte Skat-Stellungen durch: Er verteilt die unbekannten Karten viele Male passend zu allem, was bisher gespielt wurde, und spielt jede Verteilung perfekt zu Ende. Je höher die Stufe, desto mehr Verteilungen und desto länger die Bedenkzeit (Stufe 5 bis etwa 3 Sekunden). Stufe 5 wertet zusätzlich aus, was die anderen verraten haben: Wer hoch gereizt hat, hat meist ein gutes Blatt, wer früh gepasst hat, eher ein schwaches; der Reizwert des Alleinspielers verrät seine Buben, und wer eine Zehn an den Gegner abgeben musste, hatte in der Farbe oft nichts anderes. Der Computer schummelt nicht: Er sieht nur seine eigenen Karten und, wenn er den Skat aufgenommen hat, den Skat. Die Stärke lässt sich auch im Spiel über ☰ → „Computer-Stärke ändern“ umstellen, und in der Tisch-Ansicht per Tipp auf „Stufe“ beim Computer-Mitspieler.</p>
       <p><b>Zu zweit:</b> Am Tisch „+ Computer als Mitspieler“ tippen – der Computer übernimmt den dritten Platz, der zweite Mensch verbindet sich wie gewohnt.</p>
       <h3>Verbindung</h3>
       <ul><li><b>Mit Internet</b> (empfohlen): Jeder nutzt seine mobilen Daten. Der Tisch zeigt einen Code aus 4 Zeichen und einen QR-Code. Ein gemeinsames WLAN ist nicht nötig, der Datenverbrauch ist winzig.</li>

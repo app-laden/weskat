@@ -12,7 +12,8 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>WeSkat</title>
-<script>const VERSION = '0.10.1';</script>
+<script>const VERSION = '0.11.0';
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) document.documentElement.classList.add('ios');</script>
 <style>
 :root{
   --felt1:#16703f; --felt2:#0a4626; --gold:#f2c14e; --ink:#f4f1e8; --dim:rgba(244,241,232,.72);
@@ -31,6 +32,9 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.22;
 button{font:inherit;color:inherit;border:0;cursor:pointer}
 input,select{font:inherit}
 #app{position:fixed;inset:0;padding:var(--sat) var(--sar) var(--sab) var(--sal)}
+/* iOS/iPadOS 26: unter der Statusleiste liegt ein Unschärfe-Streifen – Inhalt etwas tiefer setzen */
+html.ios #app{padding-top:calc(var(--sat) + 26px)}
+html.ios #table{top:26px}
 
 /* ---------- Startseiten ---------- */
 .page{height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:18px 18px 30px;display:flex;flex-direction:column;align-items:center;-webkit-user-select:text;user-select:text}
@@ -138,6 +142,8 @@ video.scan{width:100%;max-width:340px;aspect-ratio:1;object-fit:cover;border-rad
 .gico{display:inline-flex;width:34px;height:34px;padding:4px;background:#fff;color:#123;border-radius:8px;align-items:center;justify-content:center;font-size:22px}
 .annx{font-size:13px;color:var(--dim);margin-bottom:10px}
 #kbtn{position:absolute;right:10px;z-index:24}
+#lbtn{position:absolute;right:10px;z-index:24}
+.lb{padding:6px 12px;border-radius:16px;font-weight:700;font-size:13px;background:rgba(8,30,18,.78);color:var(--ink);border:1px solid var(--line);box-shadow:0 2px 8px rgba(0,0,0,.3)}
 .kb{padding:7px 14px;border-radius:16px;font-weight:800;font-size:14px;background:rgba(242,193,78,.92);color:#2b1d00;box-shadow:0 2px 8px rgba(0,0,0,.35)}
 .pbox .q{text-align:center;font-size:16px;margin:2px 0 10px;line-height:1.35}
 .pbox .q b{color:var(--gold)}
