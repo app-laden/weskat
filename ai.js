@@ -407,8 +407,46 @@
       n++;
     }
     let best = legalList[0], bv = -1e18;
-    for (const c of legalList) { const a = sum[c] / Math.max(1, cnt[c]) + tieBreak(c, know, T, mode, me) * 0.01; if (a > bv) { bv = a; best = c; } }
+    for (const c of legalList) {
+      const a = sum[c] / Math.max(1, cnt[c]) + tieBreak(c, know, T, mode, me) * 0.3 - riskPenalty(c, know, T, mode, me, known, myMask);
+      if (a > bv) { bv = a; best = c; }
+    }
     return cardOf(best);
+  }
+
+  // Strafpunkte für typische Fehler, die die Doppel-Dummy-Rechnung nicht sieht (sie kennt in jeder Verteilung alle Karten):
+  // eine Zehn hergeben, deren Ass noch draußen ist, und Trumpf-Ass/-Zehn spielen, solange höhere Trümpfe (Buben) draußen sind.
+  // Gemessen in Prozentpunkten Gewinnchance: nur wenn die Rechnung klar mehr verspricht, wird so gespielt.
+  function riskPenalty(c, know, T, mode, me, known, myMask) {
+    if (mode !== 'normal') return 0;
+    const out = ~known & ~myMask; // Karten, die ich nicht kenne (bei anderen oder im Skat)
+    const tr = know.trick, n = tr.length, last = n === 2;
+    const rank = c & 7, trump = T.eff[c] === 4;
+    // Wer gewinnt den Stich gerade?
+    let wi = -1;
+    for (let k = 0; k < n; k++) { const a = idx(tr[k].card); if (wi < 0) { wi = k; continue; } const b = idx(tr[wi].card); if ((T.eff[a] === T.eff[b] && T.pow[a] > T.pow[b]) || (T.eff[a] === 4 && T.eff[b] !== 4)) wi = k; }
+    const friendWins = wi >= 0 && me !== know.declarer && tr[wi].seat !== know.declarer;
+    const beatsNow = wi < 0 || (() => { const b = idx(tr[wi].card); return (T.eff[c] === T.eff[b] && T.pow[c] > T.pow[b]) || (trump && T.eff[b] !== 4); })();
+    // höhere Karten derselben (effektiven) Farbe, die noch draußen sind
+    let higherOut = 0;
+    for (let x = T.effMask[T.eff[c]] & out; x; x &= x - 1) { const h = bitIdx(x & -x); if (T.pow[h] > T.pow[c]) higherOut++; }
+    if (!trump && rank === 5) { // Zehn in einer Farbe
+      if (!higherOut) return 0;                  // Ass ist weg oder bei mir
+      if (n === 0) return 30;                    // Zehn ausspielen, Ass noch draußen
+      if (friendWins) return 0;                  // Partner sticht: schmieren ist gut
+      if (!beatsNow) {                           // Zehn geht verloren – nur ok, wenn nichts anderes in der Farbe
+        const lower = myMask & T.effMask[T.eff[c]] & ~(1 << c);
+        return lower ? 25 : 0;
+      }
+      return last ? 0 : 20;                      // Zehn kann noch vom Ass überstochen werden
+    }
+    if (trump && (rank === 6 || rank === 5) && T.eff[c] === 4 && know.type !== 'grand') { // Trumpf-Ass oder -Zehn
+      if (!higherOut) return 0;                  // keine höheren Trümpfe mehr draußen
+      if (n === 0) return 30;                    // ausspielen, solange Buben draußen sind
+      if (friendWins || last) return 0;
+      return 15;                                 // kann noch von einem Buben überstochen werden
+    }
+    return 0;
   }
 
   // Gleichstand auflösen: Augen sparen, Partner schmieren, billig stechen
