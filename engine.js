@@ -218,6 +218,7 @@
       case 're': r = actRe(m, seat); break;
       case 'schieb': r = actSchieb(m, seat, a); break;
       case 'ready': r = actReady(m, seat); break;
+      case 'showtricks': r = g.phase === 'done' && g.tricks.length ? ((g.showTricks = (g.showTricks || 0) + 1), { ok: true }) : err('Keine Stiche'); break;
       case 'ack': r = actAck(m, seat); break;
       case 'grandhand': r = actGrandAsk(m, seat, true); break;
       case 'nogrand': r = actGrandAsk(m, seat, false); break;
@@ -558,6 +559,8 @@
     if (g.phase === 'play' && g.turn === seat) v.legal = legalCards(g.hands[seat], g.trick, type);
     // eigener Skat (gedrückt) sichtbar für den Alleinspieler
     if (seat === g.declarer && g.tookSkat && g.phase !== 'discard') v.mySkat = g.skat.slice();
+    // Nach Spielende: alle Stiche für alle, sobald der Tisch sie aufdeckt
+    if (g.phase === 'done' && g.showTricks) { v.showTricks = g.showTricks; v.allTricks = g.tricks.map(t => ({ cards: t.cards.slice(), winner: t.winner })); }
     // Ouvert: Karten des Alleinspielers offen (Null Ouvert ab Spielbeginn)
     if (g.game && g.game.ouvert && g.phase === 'play' && g.declarer !== seat) {
       v.open = { seat: g.declarer, cards: sortHand(g.hands[g.declarer], type) };

@@ -12,7 +12,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>WeSkat</title>
-<script>const VERSION = '0.11.1';
+<script>const VERSION = '0.11.2';
 if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) document.documentElement.classList.add('ios');</script>
 <style>
 :root{
@@ -203,6 +203,12 @@ video.scan{width:100%;max-width:340px;aspect-ratio:1;object-fit:cover;border-rad
 .lvrow{display:flex;align-items:center;gap:8px;margin:-2px 0 10px;font-size:14px;color:var(--dim)}
 .lvrow .seg{flex:1;margin:0}.lvrow small{min-width:92px;text-align:right}
 .lvbtn{border:1px solid var(--line,#5557);background:transparent;color:inherit;border-radius:12px;padding:3px 9px;font-size:13px;margin-right:6px}
+.atl{display:flex;flex-direction:column;gap:6px;margin:4px 0}
+.atr{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:10px;background:rgba(255,255,255,.05)}
+.atn{width:22px;text-align:center;font-weight:700;color:var(--dim)}
+.atc{text-align:center;flex:0 0 auto}.atc img{width:44px;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.4);display:block}
+.atc.w img{outline:2px solid var(--gold,#e8b84a);outline-offset:1px}.atc small{margin-top:4px;font-size:10px;color:var(--dim);display:block;max-width:52px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.atw{margin-left:auto;text-align:right;font-size:13px;font-weight:700}.atw small{font-weight:400;color:var(--dim)}
 </style>
 </head>
 <body>

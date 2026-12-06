@@ -146,6 +146,7 @@
       }
       case 'act': {
         if (!p || !H.match) return;
+        if (m.a && m.a.a === 'showtricks') return; // nur der Tisch darf die Stiche aufdecken
         const r = Skat.act(H.match, seatOf(p.id), m.a);
         if (r.error) L.send({ t: 'err', msg: r.error }); else hostBroadcast();
         break;
@@ -735,7 +736,7 @@
     if (v.phase === 'announce' && v.acks && !v.acks[v.seat] && (!prev || prev.phase !== 'announce')) vibrate(25);
     T.prev = v;
     T.pending = null;
-    renderInfo(v); renderPlates(v); renderOpp(v); renderTrick(v); renderHand(v); renderPanel(v); renderKontra(v); renderLastBtn(v); renderConn();
+    renderInfo(v); renderPlates(v); renderOpp(v); renderTrick(v); renderHand(v); renderPanel(v); renderKontra(v); renderLastBtn(v); renderConn(); checkAllTricks(v);
   }
   function renderConn() {
     const el = T.el.conn;
@@ -1228,10 +1229,14 @@
       <div class="calc">Skat: ${mini(r.origSkat)}${r.kind === 'normal' && v.declarer != null && r.origSkat.join() !== r.skat.join() ? ' · gedrückt: ' + mini(r.skat) : ''}</div>
       <table>${[0, 1, 2].map(s => `<tr><td>${N(s)}</td><td class="n ${cls(r.deltas[s])}">${r.deltas[s] ? signed(r.deltas[s]) : '–'}</td><td class="n">${v.totals[s]}</td></tr>`).join('')}</table>
       ${r.bockTriggers && r.bockTriggers.length ? `<div class="calc" style="color:var(--gold)">Bockrunde! (${r.bockTriggers.map(esc).join(', ')})</div>` : ''}
+      ${A.role === 'host' && v.tricksPlayed ? `<div class="btns" style="margin-bottom:6px"><button class="btn" id="rTricks">Alle Stiche zeigen${H && H.players.filter(p => !p.bot).length > 1 ? ' (für alle)' : ''}</button></div>` : ''}
       <div class="btns"><button class="btn" id="rList" style="flex:.6">Liste</button><button class="btn pri" id="rGo" ${meReady ? 'disabled' : ''}>${meReady ? 'Warte auf ' + readyTxt : 'Weiter'}</button></div></div>`;
     return {
       sig: 'r' + v.gameNo + v.ready.join(), html,
-      bind: p => { p.querySelector('#rGo').onclick = () => act({ a: 'ready' }); p.querySelector('#rList').onclick = showList; }
+      bind: p => {
+        p.querySelector('#rGo').onclick = () => act({ a: 'ready' }); p.querySelector('#rList').onclick = showList;
+        const t = p.querySelector('#rTricks'); if (t) t.onclick = () => act({ a: 'showtricks' });
+      }
     };
   }
 
@@ -1288,6 +1293,23 @@
     sheet('Spielliste', `<table class="list"><thead><tr><th>#</th><th>Spiel</th>${v.names.map(n => `<th>${esc(n)}</th>`).join('')}</tr></thead><tbody>${rows || '<tr><td></td><td>Noch kein Spiel beendet</td><td></td><td></td><td></td></tr>'}</tbody>
       <tfoot><tr><td></td><td>Summe</td>${v.totals.map(t => `<td>${t}</td>`).join('')}</tr></tfoot></table>${q}
       <p class="hint">Wertung: ${v.rules.scoring === 'seeger' ? 'Seeger-Fabian (gewonnen +50, verloren −50 und Gegner je +40)' : 'einfach (gewonnen +Wert, verloren −2× Wert)'}</p>`);
+  }
+  // Alle Stiche des Spiels (nach Spielende, vom Tisch aufgedeckt – erscheint auf allen Handys)
+  let tricksShown = '';
+  function checkAllTricks(v) {
+    if (!v || v.phase !== 'done' || !v.allTricks) return;
+    const key = v.gameNo + ':' + v.showTricks;
+    if (tricksShown === key) return;
+    tricksShown = key;
+    showAllTricks(v);
+  }
+  function showAllTricks(v) {
+    const N = s => esc(v.names[s]);
+    const rows = v.allTricks.map((t, i) => {
+      const pts = t.cards.reduce((a, c) => a + ({ A: 11, T: 10, K: 4, Q: 3, J: 2 }[c.card[1]] || 0), 0);
+      return `<div class="atr"><span class="atn">${i + 1}</span>${t.cards.map(c => `<div class="atc${c.seat === t.winner ? ' w' : ''}"><img src="${Cards.faceUrl(c.card)}"><small>${N(c.seat)}</small></div>`).join('')}<span class="atw">${N(t.winner)}<br><small>${pts} Augen</small></span></div>`;
+    }).join('');
+    sheet('Alle Stiche', `<div class="atl">${rows}</div><p class="hint">Die Karte, die den Stich bekommt, ist hell umrandet. Erste Karte = ausgespielt.</p>`);
   }
   function showLast() {
     const v = A.view;
