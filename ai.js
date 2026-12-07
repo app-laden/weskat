@@ -432,19 +432,20 @@
     for (let x = T.effMask[T.eff[c]] & out; x; x &= x - 1) { const h = bitIdx(x & -x); if (T.pow[h] > T.pow[c]) higherOut++; }
     if (!trump && rank === 5) { // Zehn in einer Farbe
       if (!higherOut) return 0;                  // Ass ist weg oder bei mir
-      if (n === 0) return 30;                    // Zehn ausspielen, Ass noch draußen
-      if (friendWins) return 0;                  // Partner sticht: schmieren ist gut
+      if (n === 0) return 60;                    // Zehn ausspielen, Ass noch draußen
+      if (last) return friendWins || beatsNow ? 0 : (myMask & T.effMask[T.eff[c]] & ~(1 << c) ? 50 : 0);
+      if (friendWins) return 35;                 // schmieren, aber der Alleinspieler kommt noch und kann das Ass haben
       if (!beatsNow) {                           // Zehn geht verloren – nur ok, wenn nichts anderes in der Farbe
         const lower = myMask & T.effMask[T.eff[c]] & ~(1 << c);
-        return lower ? 25 : 0;
+        return lower ? 50 : 0;
       }
-      return last ? 0 : 20;                      // Zehn kann noch vom Ass überstochen werden
+      return 40;                                 // Zehn kann noch vom Ass überstochen werden
     }
     if (trump && (rank === 6 || rank === 5) && T.eff[c] === 4 && know.type !== 'grand') { // Trumpf-Ass oder -Zehn
       if (!higherOut) return 0;                  // keine höheren Trümpfe mehr draußen
-      if (n === 0) return 30;                    // ausspielen, solange Buben draußen sind
-      if (friendWins || last) return 0;
-      return 15;                                 // kann noch von einem Buben überstochen werden
+      if (n === 0) return 50;                    // ausspielen, solange Buben draußen sind
+      if (last) return 0;
+      return friendWins ? 25 : 30;               // kann noch von einem Buben überstochen werden
     }
     return 0;
   }
